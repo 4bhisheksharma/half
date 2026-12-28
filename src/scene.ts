@@ -1,19 +1,25 @@
 import { calm, eachFrame, fitCanvas } from './kit/frame.ts'
 import { clamp, ease, lerp, smooth } from './kit/maths.ts'
-import { halfway, halfwayThrough, lineThrough, normal, pinPlace, SPAN, split, type Line, type Mask } from './cut.ts'
-import { dashes, maskOf, part, picture, shade, sticker } from './paper.ts'
+import { halfway, halfwayThrough, halvingBoth, lineThrough, normal, pinPlace, SPAN, split, type Line, type Mask } from './cut.ts'
+import { dashes, maskOf, napkin, part, picture, shade, sticker } from './paper.ts'
 import type { Item } from './things.ts'
 
 export interface Cut {
   line: Line
-  /** The share on the near side of the line, from 0 to 1. */
+  /** How far the thing had turned when it was cut. */
+  tilt: number
+  /** The size of the smaller piece, from 0 to 1. */
   share: number
-  /** How far the bigger part is over a half, in percent, to one decimal. */
+  /** How far that is from what was asked for, in percent, to one decimal. */
   off: number
 }
 
 export interface Tell {
   land: () => void
+  /** A line is lying across it, waiting to be cut, or it's been taken away again. */
+  laid: (on: boolean) => void
+  /** The napkin slides over, and after the cut it's pulled away. */
+  cover: (on: boolean) => void
   /** The scissors start moving along the line, for this many seconds. */
   snip: (seconds: number, pan: number) => void
   cut: (cut: Cut) => void
@@ -23,6 +29,10 @@ export interface Tell {
 export interface Scene {
   /** Puts something new on the table, or clears it. */
   put: (item: Item | null) => void
+  /** Cuts along the line that's lying there. */
+  cut: () => void
+  /** Takes the line and the scissors away again. */
+  clear: () => void
   dispose: () => void
 }
 
@@ -35,16 +45,24 @@ export const round1 = (percent: number) => Math.round(percent * 10) / 10
 interface Half {
   paper: HTMLCanvasElement
   shadow: HTMLCanvasElement
+  /** The middle of the piece, which it turns about. */
   middle: [number, number]
   /** Which way it moves off: 1 is along the line's normal. */
   way: number
-  percent: number
+  /** How much of the paper it is. The bigger piece hangs lower. */
+  weight: number
   exact: HTMLCanvasElement | null
+  /** How big it is, written on it. There are two of these when two things are cut at once. */
+  tags: Array<{ at: [number, number]; percent: number }>
 }
 
 interface OnTable {
   item: Item
+  /** One for each thing, and then all of it together. */
+  masks: Mask[]
   mask: Mask
+  /** The lines that halve both things, when there are two. */
+  both: Line[]
   whole: HTMLCanvasElement
   shadow: HTMLCanvasElement
   scale: number
@@ -53,6 +71,10 @@ interface OnTable {
   redHere: boolean
   age: number
   landed: boolean
+  tilt: number
+  napkin: { paper: HTMLCanvasElement; shadow: HTMLCanvasElement; wide: number } | null
+  /** How far the napkin has come: 0 is off the table, 1 is on the thing. */
+  covered: number
   line: Line | null
   halves: Half[] | null
   cutting: number
@@ -78,12 +100,18 @@ interface Scrap {
 }
 
 const SNIP = 0.62
+/** How far a line sticks out past the paper at both ends. */
+const PAST = 0.09
 
 function reddish(paper: HTMLCanvasElement, at: readonly number[]) {
   const [x, y] = at.map((v) => Math.floor(((v + SPAN / 2) / SPAN) * paper.width))
   const [r, g, b] = paper.getContext('2d')!.getImageData(x, y, 1, 1).data
   return r > 150 && r > g * 1.35 && r > b * 1.2
 }
+
+type Grab = 'new' | 'start' | 'end' | 'slide'
+/** Both ends of a line on the page, the one the scissors start from first. */
+type Ends = readonly [readonly [number, number], readonly [number, number]]
 
 export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: Tell): Scene {
   const ctx = canvas.getContext('2d')!
@@ -96,21 +124,31 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   let wanted = 0
   let dirty = true
 
-  // A line being drawn, in pixels on the page.
-  const drag = { id: -1, x: 0, y: 0, tx: 0, ty: 0 }
-  // The same for the keyboard, relative to the picture's middle.
-  const keyed = { on: false, angle: 0.3, far: 0 }
+  // A finger, in pixels on the page, and what it's doing: drawing a new line, turning the old one by either end, or sliding it.
+  const drag = { id: -1, x: 0, y: 0, tx: 0, ty: 0, grab: 'new' as Grab, ends: null as Ends | null }
+  // The line that's lying there until it's cut. It keeps still on the page, so a turning thing turns under it.
+  // The point is measured from the middle of the table, in sizes of the picture.
+  let laid: { angle: number; x: number; y: number } | null = null
   let shake = 0
 
+  /** Things turn about the middle of their outline, which gives nothing away. */
+  const pivot = ({ mask: { box: [l, t, r, b] } }: OnTable) => [(l + r) / 2, (t + b) / 2] as const
+  /** Turns a point of the picture as the thing itself is turned. */
+  const turned = (x: number, y: number, tilt: number) => [x * Math.cos(tilt) - y * Math.sin(tilt), x * Math.sin(tilt) + y * Math.cos(tilt)] as const
+  /** Where the middle of the picture is on the page. */
   const centre = (thing: OnTable) => {
     if (thing.from) return thing.from
-    const [l, t, r, b] = thing.mask.box
-    return [space.x + space.w / 2 - ((l + r) / 2) * thing.scale, space.y + space.h / 2 - ((t + b) / 2) * thing.scale] as const
+    const [x, y] = turned(...pivot(thing), thing.tilt)
+    return [space.x + space.w / 2 - x * thing.scale, space.y + space.h / 2 - y * thing.scale] as const
   }
-  const fitting = (mask: Mask) => {
-    const [l, t, r, b] = mask.box
-    return Math.min(space.w / (r - l), space.h / (b - t), 880) * 0.9
+  const fitting = ({ box: [l, t, r, b] }: Mask, item: Item) => {
+    // The napkin is a little bigger than what it covers.
+    if (item.hide) return Math.min(Math.min(space.w, space.h) / (Math.max(r - l, b - t) + 0.16), 700) * (item.spin ? 0.78 : 0.94)
+    const [w, h] = item.spin ? [Math.hypot(r - l, b - t) * 0.96, Math.hypot(r - l, b - t) * 0.96] : [r - l, b - t]
+    return Math.min(space.w / w, space.h / h, 880) * 0.9
   }
+  /** It can be cut once it has landed, and once the napkin is on. */
+  const ready = (thing: OnTable) => thing.landed && !thing.line && (!thing.item.hide || thing.covered >= 1)
 
   function look() {
     const box = hole.getBoundingClientRect()
@@ -126,17 +164,26 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   })
   const watcher = new ResizeObserver(() => {
     look()
-    if (now && Math.abs(fitting(now.mask) - now.scale) > 1) resize(now)
+    if (now && Math.abs(fitting(now.mask, now.item) - now.scale) > 1) resize(now)
   })
   watcher.observe(hole)
 
+  function cloth({ item, mask, scale }: { item: Item; mask: Mask; scale: number }) {
+    if (!item.hide) return null
+    const [l, t, r, b] = mask.box
+    const wide = Math.max(r - l, b - t) + 0.1
+    const paper = napkin(Math.min(1200, wide * scale * ratio), ['#e5233d', '#1f5eff', '#1d9a6c'][item.seed % 3])
+    return { paper, shadow: shade(paper), wide }
+  }
+
   /** Redraws the paper at a new size. */
   async function resize(thing: OnTable) {
-    const image = await picture(thing.item.file)
+    const images = await Promise.all(thing.item.parts.map(({ file }) => picture(file)))
     if (thing !== now) return
-    thing.scale = fitting(thing.mask)
-    thing.whole = sticker(image, thing.item.turn, Math.min(1500, thing.scale * SPAN * ratio))
+    thing.scale = fitting(thing.mask, thing.item)
+    thing.whole = sticker(images, thing.item.parts, Math.min(1500, thing.scale * SPAN * ratio))
     thing.shadow = shade(thing.whole)
+    thing.napkin = cloth(thing)
     if (thing.line && thing.halves) thing.halves = halve(thing, thing.line)
     dirty = true
   }
@@ -149,48 +196,173 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       gone.leaving = 0.0001
       now = null
     }
-    keyed.on = false
+    lay(null)
     dirty = true
     if (!item) return
-    const image = await picture(item.file)
+    const { parts } = item
+    const images = await Promise.all(parts.map(({ file }) => picture(file)))
     if (turn !== wanted) return
     look()
-    const mask = maskOf(image, item.turn)
-    const scale = fitting(mask)
-    const whole = sticker(image, item.turn, Math.min(1500, scale * SPAN * ratio))
+    const mask = maskOf(images, parts)
+    const masks = parts.length > 1 ? parts.map((one, i) => maskOf([images[i]], [one])) : [mask]
+    // Finding the line that halves both takes a while, so it's done on a coarse grid.
+    const [one, other] = parts.length > 1 ? parts.map((each, i) => maskOf([images[i]], [each], 220)) : []
+    const scale = fitting(mask, item)
+    const whole = sticker(images, parts, Math.min(1500, scale * SPAN * ratio))
     const pin = item.pin ? pinPlace(mask, item.seed) : null
-    now = { item, mask, whole, shadow: shade(whole), scale, pin, redHere: pin !== null && reddish(whole, pin), age: 0, landed: false, line: null, halves: null, cutting: 0, apart: 0, speed: 0, counted: 0, leaving: 0, from: null }
-    ;[keyed.angle, keyed.far] = [0.35, 0]
+    now = {
+      item,
+      masks,
+      mask,
+      both: other ? halvingBoth(one, other) : [],
+      whole,
+      shadow: shade(whole),
+      scale,
+      pin,
+      redHere: pin !== null && reddish(whole, pin),
+      age: 0,
+      landed: false,
+      tilt: 0,
+      napkin: cloth({ item, mask, scale }),
+      covered: 0,
+      line: null,
+      halves: null,
+      cutting: 0,
+      apart: 0,
+      speed: 0,
+      counted: 0,
+      leaving: 0,
+      from: null,
+    }
     dirty = true
+  }
+
+  /** The cut nearest to this one that would have been right. */
+  function exactly({ item, mask, both, pin }: OnTable, line: Line, share: number): Line {
+    if (both.length) {
+      const away = ({ angle }: Line) => Math.abs(Math.sin(angle - line.angle))
+      return both.reduce((best, other) => (away(other) < away(best) ? other : best))
+    }
+    if (pin) return halfwayThrough(mask, ...pin, line.angle)
+    return halfway(mask, line.angle, share <= 0.5 ? item.goal : 1 - item.goal)
   }
 
   function halve(thing: OnTable, line: Line): Half[] {
+    const parts = thing.masks.map((mask) => split(mask, line))
     const { share, near, other } = split(thing.mask, line)
-    const first = round1(share * 100)
-    const close = Math.abs(first - 50) < 0.3
-    const exact = close ? null : thing.pin ? halfwayThrough(thing.mask, ...thing.pin, line.angle) : halfway(thing.mask, line.angle)
+    const exact = judge(thing, line).off < 0.3 ? null : exactly(thing, line, share)
     return ([1, -1] as const).map((side) => {
       const paper = part(thing.whole, line, side)
-      const percent = side > 0 ? first : round1(100 - first)
-      return { paper, shadow: shade(paper), middle: side > 0 ? near : other, way: -side, percent, exact: exact && (thing.pin || percent > 50) ? dashes(paper, exact) : null }
+      const tags = parts
+        .map(({ share, near, other }) => ({ at: side > 0 ? near : other, percent: side > 0 ? round1(share * 100) : round1(100 - round1(share * 100)) }))
+        .filter(({ percent }) => percent > 0)
+      return { paper, shadow: shade(paper), middle: side > 0 ? near : other, way: -side, weight: side > 0 ? share : 1 - share, tags, exact: exact && dashes(paper, exact) }
     })
   }
 
-  /** The line as it stands: from a finger, or from the keys. */
-  function aim(thing: OnTable): Line | null {
-    const [cx, cy] = centre(thing)
-    if (drag.id >= 0) {
-      const [ax, ay] = thing.pin ? [cx + thing.pin[0] * thing.scale, cy + thing.pin[1] * thing.scale] : [drag.x, drag.y]
-      const [dx, dy] = [drag.tx - ax, drag.ty - ay]
-      // With a pin the line goes from the pin to the finger. It follows the way you drag.
-      if (Math.hypot(drag.tx - drag.x, drag.ty - drag.y) < 14 || Math.hypot(dx, dy) < 4) return null
-      return lineThrough((ax - cx) / thing.scale, (ay - cy) / thing.scale, Math.atan2(dy, dx))
+  /** How big the smaller piece is, and how far that is from what was asked for. */
+  function judge({ masks, item }: OnTable, line: Line) {
+    const goal = round1(item.goal * 100)
+    let worst = { share: 0, off: -1 }
+    for (const mask of masks) {
+      const first = round1(split(mask, line).share * 100)
+      const small = Math.min(first, round1(100 - first))
+      const off = round1(Math.abs(small - goal))
+      if (off > worst.off) worst = { share: small / 100, off }
     }
-    if (!keyed.on) return null
-    if (thing.pin) return lineThrough(...thing.pin, keyed.angle)
-    const [nx, ny] = normal(keyed.angle)
-    const [mx, my] = thing.mask.middle
-    return { angle: keyed.angle, far: nx * mx + ny * my + keyed.far }
+    return worst
+  }
+
+  const middle = () => [space.x + space.w / 2, space.y + space.h / 2] as const
+  const pinOnPage = (thing: OnTable) => {
+    const [cx, cy] = centre(thing)
+    const [x, y] = turned(...thing.pin!, thing.tilt)
+    return [cx + x * thing.scale, cy + y * thing.scale] as const
+  }
+
+  /** Lays the line down, moves it, or takes it away. */
+  function lay(next: typeof laid) {
+    const was = laid !== null
+    laid = next
+    dirty = true
+    if (was !== (next !== null)) tell.laid(next !== null)
+  }
+
+  /** A line through a point on the page, as it's kept. */
+  const through = (thing: OnTable, [x, y]: readonly [number, number], angle: number) => {
+    const [mx, my] = middle()
+    return { angle, x: (x - mx) / thing.scale, y: (y - my) / thing.scale }
+  }
+
+  /** Where the finger has the line now. Null until it has moved far enough to mean something. */
+  function dragged(thing: OnTable): typeof laid {
+    if (drag.id < 0) return null
+    const [mx, my] = [drag.tx - drag.x, drag.ty - drag.y]
+    const { grab, ends } = drag
+    if (grab === 'new' || !ends) {
+      if (Math.hypot(mx, my) < 14) return null
+      // With a pin the line goes from the pin to the finger. It follows the way you drag.
+      const from = thing.pin ? pinOnPage(thing) : ([drag.x, drag.y] as const)
+      const [dx, dy] = [drag.tx - from[0], drag.ty - from[1]]
+      return Math.hypot(dx, dy) < 4 ? null : through(thing, from, Math.atan2(dy, dx))
+    }
+    const [[ax, ay], [bx, by]] = ends
+    if (grab === 'slide') return through(thing, [ax + mx, ay + my], Math.atan2(by - ay, bx - ax))
+    const fixed = thing.pin ? pinOnPage(thing) : grab === 'end' ? ends[0] : ends[1]
+    const [x, y] = grab === 'end' ? [bx + mx, by + my] : [ax + mx, ay + my]
+    const [dx, dy] = grab === 'end' ? [x - fixed[0], y - fixed[1]] : [fixed[0] - x, fixed[1] - y]
+    return Math.hypot(dx, dy) < 12 ? null : through(thing, fixed, Math.atan2(dy, dx))
+  }
+
+  /** The line as it stands, on the picture. */
+  function aim(thing: OnTable): Line | null {
+    if (!ready(thing)) return null
+    const line = dragged(thing) ?? laid
+    if (!line) return null
+    const angle = line.angle - thing.tilt
+    if (thing.pin) return lineThrough(...thing.pin, angle)
+    const [mx, my] = middle()
+    const [cx, cy] = centre(thing)
+    return lineThrough(...turned(line.x + (mx - cx) / thing.scale, line.y + (my - cy) / thing.scale, -thing.tilt), angle)
+  }
+
+  /** Where the drawn line begins and ends, along itself. */
+  function span(thing: OnTable, line: Line): [number, number] {
+    const [from, to] = reach(thing, line)
+    return from > to ? [-0.55, 0.55] : [from - PAST, to + PAST]
+  }
+
+  function endsOf(thing: OnTable, line: Line): Ends {
+    const [cx, cy] = centre(thing)
+    const [nx, ny] = normal(line.angle)
+    const at = (t: number) => {
+      const [x, y] = turned(nx * line.far + Math.cos(line.angle) * t, ny * line.far + Math.sin(line.angle) * t, thing.tilt)
+      return [cx + x * thing.scale, cy + y * thing.scale] as const
+    }
+    const [from, to] = span(thing, line)
+    return [at(from), at(to)]
+  }
+
+  const bladeSize = (scale: number) => clamp(scale * 0.3, 72, 120)
+
+  /** What a finger at this point would take hold of. */
+  function grabbed(x: number, y: number): { grab: Grab; ends: Ends | null } {
+    const line = now && laid && aim(now)
+    if (!now || !line) return { grab: 'new', ends: null }
+    const ends = endsOf(now, line)
+    const [[ax, ay], [bx, by]] = ends
+    const long = Math.hypot(bx - ax, by - ay)
+    const [dx, dy] = [(bx - ax) / long, (by - ay) / long]
+    const along = (x - ax) * dx + (y - ay) * dy
+    const aside = Math.abs((y - ay) * dx - (x - ax) * dy)
+    const near = Math.min(44, long * 0.3)
+    if (Math.hypot(x - ax, y - ay) < near) return { grab: 'start', ends }
+    if (Math.hypot(x - bx, y - by) < near) return { grab: 'end', ends }
+    if (aside > 26 || along < 0 || along > long) return { grab: 'new', ends }
+    // It can't slide off a pin, only turn round it.
+    if (!now.pin) return { grab: 'slide', ends }
+    const [px, py] = pinOnPage(now)
+    return { grab: along < (px - ax) * dx + (py - ay) * dy ? 'start' : 'end', ends }
   }
 
   /** Where along a line the picture begins and ends. */
@@ -208,17 +380,23 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     return [from, to]
   }
 
-  function go(line: Line | null) {
-    if (!now || now.line || !now.landed || !line) return
-    const { share } = split(now.mask, line)
-    if (share < 0.002 || share > 0.998) {
-      shake = 1
-      tell.missed()
-      return
-    }
+  const crosses = (thing: OnTable, line: Line) => {
+    const { share } = split(thing.mask, line)
+    return share > 0.002 && share < 0.998
+  }
+  function miss() {
+    shake = 1
+    dirty = true
+    tell.missed()
+  }
+
+  function go() {
+    const line = now && aim(now)
+    if (!now || !line || drag.id >= 0) return
+    if (!crosses(now, line)) return miss()
     now.line = line
     now.cutting = 0.0001
-    keyed.on = false
+    lay(null)
     const [cx] = centre(now)
     tell.snip(still ? 0.05 : SNIP, clamp(((cx / width) * 2 - 1) * 0.6, -1, 1))
   }
@@ -226,20 +404,21 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   function finish(thing: OnTable) {
     const line = thing.line!
     thing.halves = halve(thing, line)
-    const { share } = split(thing.mask, line)
-    const off = round1(Math.abs(round1(share * 100) - 50))
+    const { share, off } = judge(thing, line)
+    if (thing.napkin) tell.cover(false)
     if (off < 1 && !still) {
       const [cx, cy] = centre(thing)
       const [from, to] = reach(thing, line)
-      const [nx, ny] = normal(line.angle)
+      const along = line.angle + thing.tilt
+      const [nx, ny] = normal(along)
       const count = off < 0.05 ? 170 : off < 0.35 ? 90 : 44
       for (let i = 0; i < count; i++) {
         const t = lerp(from, to, Math.random())
         const way = Math.random() < 0.5 ? 1 : -1
         const push = 120 + Math.random() * 420
         scraps.push({
-          x: cx + (nx * line.far + Math.cos(line.angle) * t) * thing.scale,
-          y: cy + (ny * line.far + Math.sin(line.angle) * t) * thing.scale,
+          x: cx + (nx * line.far + Math.cos(along) * t) * thing.scale,
+          y: cy + (ny * line.far + Math.sin(along) * t) * thing.scale,
           vx: nx * way * push + (Math.random() - 0.5) * 220,
           vy: ny * way * push - 240 - Math.random() * 380,
           turn: Math.random() * 6,
@@ -251,9 +430,11 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
         })
       }
     }
-    tell.cut({ line, share, off })
+    tell.cut({ line, tilt: thing.tilt, share, off })
   }
 
+  /** The words step aside while a line is being drawn. */
+  const quiet = (on: boolean) => hole.parentElement?.toggleAttribute('data-aiming', on)
   const spot = (event: PointerEvent) => {
     const page = canvas.getBoundingClientRect()
     return [event.clientX - page.left, event.clientY - page.top] as const
@@ -261,40 +442,58 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   const down = (event: PointerEvent) => {
     if (event.button > 0 || drag.id >= 0 || !now || now.line) return
     const [x, y] = spot(event)
-    Object.assign(drag, { id: event.pointerId, x, y, tx: x, ty: y })
-    keyed.on = false
+    Object.assign(drag, { id: event.pointerId, x, y, tx: x, ty: y }, grabbed(x, y))
     canvas.setPointerCapture(event.pointerId)
     dirty = true
   }
   const move = (event: PointerEvent) => {
-    if (event.pointerId !== drag.id) return
+    if (event.pointerId !== drag.id) {
+      if (drag.id < 0 && event.pointerType === 'mouse') canvas.style.cursor = laid && grabbed(...spot(event)).grab !== 'new' ? 'grab' : ''
+      return
+    }
     ;[drag.tx, drag.ty] = spot(event)
+    if (now && ready(now) && dragged(now)) quiet(true)
     dirty = true
   }
   const up = (event: PointerEvent) => {
     if (event.pointerId !== drag.id) return
     ;[drag.tx, drag.ty] = spot(event)
-    const line = now && event.type === 'pointerup' ? aim(now) : null
+    const next = now && ready(now) && event.type === 'pointerup' ? dragged(now) : null
+    const line = now && next && aim(now)
+    const { grab } = drag
     drag.id = -1
+    quiet(false)
     dirty = true
-    go(line)
+    if (!now || !next || !line) return
+    if (crosses(now, line)) lay(next)
+    // Pulled right off the paper, it's put away.
+    else if (grab !== 'new') lay(null)
+    else miss()
   }
   const press = (event: KeyboardEvent) => {
     if (!now || now.line || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return
     const step = event.shiftKey ? 0.25 : 1
     const turns: Record<string, [number, number]> = { ArrowLeft: [-0.035, 0], ArrowRight: [0.035, 0], ArrowUp: [0, -0.01], ArrowDown: [0, 0.01] }
     const change = turns[event.key]
-    if (change) {
+    if (change && !ready(now)) event.preventDefault()
+    else if (change) {
       event.preventDefault()
-      if (keyed.on) {
-        keyed.angle += change[0] * step
-        keyed.far = clamp(keyed.far + change[1] * step, -0.6, 0.6)
-      }
-      keyed.on = true
-      dirty = true
-    } else if ((event.key === 'Enter' || event.key === ' ') && keyed.on && !(event.target as Element).closest?.('button, a')) {
+      // The keys belong to the scissors now, so Enter shouldn't press the last button again.
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      const line = aim(now)
+      if (!laid || !line) return lay({ angle: 0.35, x: 0, y: 0 })
+      // It turns about its own middle.
+      const [[ax, ay], [bx, by]] = endsOf(now, line)
+      const [nx, ny] = normal(laid.angle)
+      const next = through(now, [(ax + bx) / 2, (ay + by) / 2], laid.angle + change[0] * step)
+      next.x = clamp(next.x + nx * change[1] * step, -0.6, 0.6)
+      next.y = clamp(next.y + ny * change[1] * step, -0.6, 0.6)
+      lay(next)
+    } else if (event.key === 'Escape' || event.key === 'Backspace' || event.key === 'Delete') {
+      if (laid) lay(null)
+    } else if ((event.key === 'Enter' || event.key === ' ') && laid && !(event.target as Element).closest?.('button, a')) {
       event.preventDefault()
-      go(aim(now))
+      go()
     }
   }
   canvas.addEventListener('pointerdown', down)
@@ -393,9 +592,8 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
 
   function drawLine(thing: OnTable, line: Line) {
     const { scale } = thing
-    const [from, to] = reach(thing, line)
     const [nx, ny] = normal(line.angle)
-    const [a, b] = from > to ? [-0.55, 0.55] : [from - 0.09, to + 0.09]
+    const [a, b] = span(thing, line)
     ctx.save()
     ctx.translate(nx * line.far * scale, ny * line.far * scale)
     ctx.rotate(line.angle)
@@ -410,13 +608,25 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       ctx.stroke()
     }
     ctx.setLineDash([])
+    if (laid && !(drag.id >= 0 && drag.grab === 'new' && dragged(thing))) {
+      // It's lying there: something to hold it by at both ends, and no scissors in front of the words.
+      for (const [t, colour] of [[a, '#f0352f'], [b, '#fff']] as const) {
+        for (const [r, fill] of [[11, INK], [8, colour]] as const) {
+          ctx.fillStyle = fill
+          ctx.beginPath()
+          ctx.arc(t * scale, 0, r, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+      ctx.restore()
+      return
+    }
     ctx.translate(a * scale + 4, 0)
-    drawScissors(clamp(scale * 0.3, 72, 120), 0.34)
+    drawScissors(bladeSize(scale), 0.34)
     ctx.restore()
   }
 
-  function drawTag(text: string, x: number, y: number, grow: number) {
-    const size = clamp(Math.min(width, height) * 0.058, 21, 34)
+  function drawTag(text: string, x: number, y: number, grow: number, size: number) {
     ctx.save()
     ctx.translate(x, y)
     ctx.scale(grow, grow)
@@ -442,12 +652,30 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     ctx.textBaseline = 'middle'
     ctx.fillText(text, 0, size * 0.06)
     ctx.restore()
-    return [w, h] as const
+  }
+
+  /** The napkin comes in from above and settles. After the cut it's whisked away. */
+  function drawNapkin(thing: OnTable) {
+    const { napkin, scale, covered } = thing
+    if (!napkin || covered <= 0) return
+    const [x, y] = pivot(thing)
+    const wide = napkin.wide * scale
+    const away = (1 - covered) ** 2
+    const lift = 1 + away * 6
+    ctx.save()
+    ctx.translate(x * scale, y * scale)
+    ctx.rotate(-thing.tilt)
+    ctx.translate(away * (thing.halves ? 1 : -0.3) * height, -away * height * 0.9)
+    ctx.rotate(thing.tilt + 0.06 - away * 0.7)
+    ctx.globalAlpha = 0.28
+    ctx.drawImage(napkin.shadow, -wide / 2 + scale * 0.012 * lift, -wide / 2 + scale * 0.03 * lift, wide, wide)
+    ctx.globalAlpha = 1
+    ctx.drawImage(napkin.paper, -wide / 2, -wide / 2, wide, wide)
+    ctx.restore()
   }
 
   function drawThing(thing: OnTable, dt: number) {
-    const { scale, line, halves } = thing
-    const [cx, cy] = centre(thing)
+    const { scale, line, halves, item } = thing
     if (!line) {
       thing.age += dt
       const t = still ? 1 : clamp(thing.age / 0.34)
@@ -455,6 +683,12 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
         thing.landed = true
         tell.land()
       }
+      if (thing.landed) thing.tilt += item.spin * dt * smooth(clamp((thing.age - 0.34) / 0.8))
+      if (item.hide && thing.age > item.hide + 0.34 && thing.covered < 1) {
+        if (!thing.covered) tell.cover(true)
+        thing.covered = still ? 1 : Math.min(1, thing.covered + dt / 0.5)
+      }
+      const [cx, cy] = centre(thing)
       // It comes down onto the table, and its shadow closes in underneath.
       const up = (1 - t) ** 2
       shake = Math.max(0, shake - dt * 2.4)
@@ -462,24 +696,28 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       ctx.globalAlpha = 1
       ctx.translate(cx + Math.sin(shake * 26) * shake * 9, cy)
       ctx.scale(1 + up * 0.22, 1 + up * 0.22)
-      ctx.rotate(up * 0.12)
+      ctx.rotate(up * 0.12 + thing.tilt)
       if (thing.age > 0) drawPaper(thing.whole, thing.shadow, scale, 1 + up * 9)
+      drawNapkin(thing)
       if (thing.pin && thing.landed) drawPin(thing)
-      const guide = thing.landed ? aim(thing) : null
+      const guide = aim(thing)
       if (guide) drawLine(thing, guide)
       ctx.restore()
-      return thing.age < (thing.pin ? 3.2 : 0.5) || shake > 0
+      return thing.age < (thing.pin ? 3.2 : 0.5) || shake > 0 || item.spin !== 0 || (item.hide > 0 && thing.covered < 1)
     }
 
-    const [nx, ny] = normal(line.angle)
+    const [cx, cy] = centre(thing)
     if (!halves) {
       // The scissors run along the line. Behind them the paper is already open.
+      const [nx, ny] = normal(line.angle)
       thing.cutting += dt / (still ? 0.05 : SNIP)
       const [from, to] = reach(thing, line)
       const at = lerp(from - 0.05, to + 0.06, smooth(clamp(thing.cutting)))
       ctx.save()
       ctx.translate(cx, cy)
+      ctx.rotate(thing.tilt)
       drawPaper(thing.whole, thing.shadow, scale, 1)
+      drawNapkin(thing)
       if (thing.pin) drawPin(thing)
       ctx.translate(nx * line.far * scale, ny * line.far * scale)
       ctx.rotate(line.angle)
@@ -491,7 +729,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       ctx.lineTo(clamp(at, from, to) * scale, 0)
       if (at > from) ctx.stroke()
       ctx.translate(at * scale, 0)
-      drawScissors(clamp(scale * 0.3, 72, 120), 0.05 + 0.3 * Math.abs(Math.cos(thing.cutting * Math.PI * 4)))
+      drawScissors(bladeSize(scale), 0.05 + 0.3 * Math.abs(Math.cos(thing.cutting * Math.PI * 4)))
       ctx.restore()
       if (thing.cutting >= 1) finish(thing)
       return true
@@ -504,18 +742,21 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       thing.apart += thing.speed * dt
     }
     thing.counted = still ? 1 : Math.min(1, thing.counted + dt / 0.6)
+    if (thing.covered > 0) thing.covered = still ? 0 : Math.max(0, thing.covered - dt / 0.45)
     if (thing.leaving) thing.leaving = Math.min(1, thing.leaving + dt / (still ? 0.01 : 0.3))
     const off = thing.leaving ** 2
+    const [nx, ny] = normal(line.angle + thing.tilt)
     const placed = halves.map((half) => {
       const gap = (thing.apart * 0.055 + off * 2.4) * scale
-      const sink = clamp((half.percent - 50) / 100, -0.16, 0.16) * 0.42 * clamp(thing.apart, 0, 1.2) * scale
+      const sink = clamp(half.weight - 0.5, -0.16, 0.16) * 0.42 * clamp(thing.apart, 0, 1.2) * scale
       return { half, x: cx + nx * half.way * gap, y: cy + ny * half.way * gap + sink, turn: half.way * 0.035 * thing.apart }
     })
     for (const { half, x, y, turn } of placed) {
       const [mx, my] = [half.middle[0] * scale, half.middle[1] * scale]
+      const [px, py] = turned(mx, my, thing.tilt)
       ctx.save()
-      ctx.translate(x + mx, y + my)
-      ctx.rotate(turn)
+      ctx.translate(x + px, y + py)
+      ctx.rotate(turn + thing.tilt)
       ctx.translate(-mx, -my)
       drawPaper(half.paper, half.shadow, scale, 1 + clamp(thing.apart) * 0.5)
       if (half.exact) {
@@ -525,26 +766,49 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       }
       ctx.restore()
     }
+    if (thing.covered > 0) {
+      ctx.save()
+      ctx.translate(cx, cy)
+      ctx.rotate(thing.tilt)
+      drawNapkin(thing)
+      ctx.restore()
+    }
     if (!thing.leaving) {
-      // The labels sit on their own halves, pushed apart if they would touch.
-      const size = clamp(Math.min(width, height) * 0.058, 21, 34)
+      // The labels sit on their own pieces, pushed apart if they would touch.
+      const many = thing.masks.length > 1
+      const size = clamp(Math.min(width, height) * (many ? 0.048 : 0.058), many ? 18 : 21, many ? 28 : 34)
       const [w, h] = [size * 1.95, size * 0.95]
-      const [a, b] = placed.map(({ half, x, y }) => [x + half.middle[0] * scale, y + half.middle[1] * scale])
-      const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
-      if (Math.abs(dx) < w * 2 && Math.abs(dy) < h * 2) {
-        // Part them the shorter way.
-        const [mx, my] = [w * 2 - Math.abs(dx), h * 2 - Math.abs(dy)]
-        if (my <= mx || height > width) for (const [spot, way] of [[a, -1], [b, 1]] as const) spot[1] += (way * (dy < 0 ? -1 : 1) * my) / 2
-        else for (const [spot, way] of [[a, -1], [b, 1]] as const) spot[0] += (way * (dx < 0 ? -1 : 1) * mx) / 2
+      const labels = placed.flatMap(({ half, x, y }) =>
+        half.tags.map(({ at, percent }) => {
+          const [px, py] = turned(at[0] * scale, at[1] * scale, thing.tilt)
+          return { x: x + px, y: y + py, percent }
+        }),
+      )
+      for (let go = 0; go < 24; go++) {
+        let moved = false
+        labels.forEach((a, i) => {
+          for (const b of labels.slice(i + 1)) {
+            const [dx, dy] = [b.x - a.x, b.y - a.y]
+            const [mx, my] = [w * 2 - Math.abs(dx), h * 2 - Math.abs(dy)]
+            if (mx <= 0.5 || my <= 0.5) continue
+            moved = true
+            // Part them the shorter way.
+            if (my <= mx || height > width) {
+              a.y -= ((dy < 0 ? -1 : 1) * my) / 2
+              b.y += ((dy < 0 ? -1 : 1) * my) / 2
+            } else {
+              a.x -= ((dx < 0 ? -1 : 1) * mx) / 2
+              b.x += ((dx < 0 ? -1 : 1) * mx) / 2
+            }
+          }
+        })
+        if (!moved) break
       }
       const count = smooth(thing.counted)
-      placed.forEach(({ half }, i) => {
-        const [x, y] = [clamp([a, b][i][0], w + 8, width - w - 8), clamp([a, b][i][1], h + 8, height - h - 8)]
-        const pop = still ? 1 : clamp(thing.apart * 1.1)
-        drawTag(`${(half.percent * count).toFixed(1)}%`, x, y, Math.max(0.01, pop))
-      })
+      const pop = still ? 1 : clamp(thing.apart * 1.1)
+      for (const { x, y, percent } of labels) drawTag(`${(percent * count).toFixed(1)}%`, clamp(x, w + 8, width - w - 8), clamp(y, h + 8, height - h - 8), Math.max(0.01, pop), size)
     }
-    return Math.abs(1 - thing.apart) > 0.0005 || Math.abs(thing.speed) > 0.005 || thing.counted < 1 || thing.leaving > 0
+    return Math.abs(1 - thing.apart) > 0.0005 || Math.abs(thing.speed) > 0.005 || thing.counted < 1 || thing.leaving > 0 || thing.covered > 0
   }
 
   const stop = eachFrame((dt) => {
@@ -580,6 +844,8 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
 
   return {
     put: (item) => void put(item),
+    cut: go,
+    clear: () => lay(null),
     dispose() {
       wanted++
       stop()
@@ -595,22 +861,24 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
 }
 
 /** A small picture of a finished cut, for the results. */
-export async function stamp(canvas: HTMLCanvasElement, item: Item, line: Line) {
-  const image = await picture(item.file)
+export async function stamp(canvas: HTMLCanvasElement, item: Item, { line, tilt }: Cut) {
+  const images = await Promise.all(item.parts.map(({ file }) => picture(file)))
   const size = canvas.clientWidth
   if (!size) return
   const ratio = Math.min(2, devicePixelRatio || 1)
   canvas.width = canvas.height = Math.round(size * ratio)
   const ctx = canvas.getContext('2d')!
-  const mask = maskOf(image, item.turn, 200)
+  const mask = maskOf(images, item.parts, 200)
   const [l, t, r, b] = mask.box
-  const scale = Math.min(1 / (r - l), 1 / (b - t)) * size * 0.84
-  const whole = sticker(image, item.turn, scale * SPAN * ratio)
+  const scale = Math.min(1 / (r - l), 1 / (b - t)) * size * (tilt ? 0.72 : 0.84)
+  const whole = sticker(images, item.parts, scale * SPAN * ratio)
   const [nx, ny] = normal(line.angle)
   ctx.scale(ratio, ratio)
+  ctx.translate(size / 2, size / 2)
+  ctx.rotate(tilt)
   for (const side of [1, -1] as const) {
     const paper = part(whole, line, side)
-    const [x, y] = [size / 2 - ((l + r) / 2) * scale - nx * side * size * 0.035, size / 2 - ((t + b) / 2) * scale - ny * side * size * 0.035]
+    const [x, y] = [-((l + r) / 2) * scale - nx * side * size * 0.035, -((t + b) / 2) * scale - ny * side * size * 0.035]
     const wide = scale * SPAN
     ctx.globalAlpha = 0.3
     ctx.drawImage(shade(paper), x - wide / 2 + size * 0.01, y - wide / 2 + size * 0.025, wide, wide)

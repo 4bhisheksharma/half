@@ -1,32 +1,32 @@
-# React + TypeScript + Vite
+<p align="center"><img src="public/favicon.svg" width="88" height="88" alt=""></p>
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+<h1 align="center">Half</h1>
 
-Currently, two official plugins are available:
+<p align="center">Cut it exactly in half<br><a href="https://half.usethisweb.com">half.usethisweb.com</a></p>
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+![A paper anchor about to be cut along a dashed line by a pair of scissors](docs/wide.jpg)
 
-## React Compiler
+It’s easy to halve a circle. Now try a momo, an anchor or a cactus. Draw a line, move it until it looks right, and cut. Half tells you how far off you were, to a tenth of a per cent.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## What you can do
 
-## Expanding the Oxlint configuration
+- Cut 72 different things, from broccoli to anchors
+- Adjust the line or take it away before you commit
+- Play today’s five, the same for everyone
+- Climb levels with quarters, pins to cut through, things that turn, things that hide, and two things to halve at once
+- Listen to the pieces: the closer your cut, the closer their notes
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+<p align="center"><img src="docs/phone-1.jpg" width="260" alt="A broccoli cut into 46.3 and 53.7 per cent"></p>
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
+It works on phones, tablets and computers. All the sound is made in the browser, and the speaker button turns it off.
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Credits
+
+- Pictures from [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) by Microsoft, MIT licence.
+- Set in Gabarito, under the SIL Open Font License, served by way of [Fontsource](https://fontsource.org).
+
+## Licence
+
+© 2026 Abhishek Sharma. All rights reserved. See [LICENSE](LICENSE). The work of others is listed in [licences.txt](public/licences.txt).
+
+Part of [Use This Web](https://usethisweb.com), a collection of small sites.

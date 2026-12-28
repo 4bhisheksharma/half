@@ -6,8 +6,6 @@
   --font: 'Gabarito Variable', system-ui, sans-serif;
   --display: 'Gabarito Variable', system-ui, sans-serif;
   --bar-weight: 800;
-  --tag: #fff;
-  --tag-ink: #2b1233;
   --focus: #2b1233;
 }
 
@@ -25,6 +23,8 @@ body {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+  background-image: var(--grain, none);
+  background-size: 160px;
   transition: background-color 450ms;
 }
 
@@ -64,6 +64,14 @@ body {
   grid-area: words;
   min-height: 6.75rem;
   text-align: center;
+}
+
+.words {
+  transition: opacity 150ms;
+}
+
+[data-aiming] > .words {
+  opacity: 0.14;
 }
 
 .words h2 {
@@ -108,6 +116,33 @@ body {
   gap: 0.375rem;
 }
 
+/* The words in the bar and the level both look like strips of paper. */
+.mode,
+.rung {
+  min-height: 2.75rem;
+  padding: 0 0.875rem;
+  background: rgb(43 18 51 / 0.14);
+  clip-path: polygon(1.5% 4%, 99% 0, 100% 94%, 0 100%);
+  font-weight: 700;
+  font-size: 1.0625rem;
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: background-color 150ms;
+}
+
+.rung {
+  min-height: 3rem;
+  padding: 0 1.125rem;
+  background: #fff;
+  font-size: 1.1875rem;
+}
+
+.mode:focus-visible,
+.rung:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: -6px;
+}
+
 .score li {
   display: grid;
   place-items: center;
@@ -144,6 +179,17 @@ body {
   animation: stick 300ms 350ms cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
 }
 
+/* Both answers are there at once, without waiting. */
+.choose {
+  display: flex;
+  gap: 0.625rem;
+  margin-left: auto;
+}
+
+.below .choose .press {
+  animation-delay: 0ms;
+}
+
 .plain {
   background: #fff;
   color: var(--ink);
@@ -154,8 +200,13 @@ body {
     background: #4c2659;
   }
 
-  .plain:hover {
+  .plain:hover,
+  .rung:hover {
     background: #fff1d6;
+  }
+
+  .mode:hover {
+    background: rgb(43 18 51 / 0.24);
   }
 }
 
@@ -261,6 +312,49 @@ body {
 .sheet h2 {
   font-weight: 800;
   font-size: 1.75rem;
+}
+
+.levels {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
+  gap: 0.5rem;
+  margin: 1rem 0 1.5rem;
+}
+
+.levels button {
+  display: grid;
+  align-content: center;
+  width: 100%;
+  min-height: 4.25rem;
+  background: rgb(43 18 51 / 0.07);
+  clip-path: polygon(2% 4%, 98% 0, 100% 97%, 0 100%);
+  line-height: 1.2;
+  transition: background-color 150ms;
+}
+
+.levels b {
+  font-weight: 800;
+  font-size: 1.5rem;
+}
+
+.levels small {
+  font-weight: 500;
+  font-size: 0.9375rem;
+}
+
+.levels [aria-current='true'] {
+  background: #ffc742;
+}
+
+.levels button:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: -6px;
+}
+
+@media (hover: hover) {
+  .levels button:hover {
+    background: #ffe3a1;
+  }
 }
 
 /* Phones held sideways: the thing on the left, everything else on the right. */
@@ -373,7 +467,26 @@ body {
   }
 }
 
+/* No room for the score beside them. */
+@media (max-width: 34rem), (max-height: 30rem) {
+  .below[data-laid] > :not(.choose) {
+    display: none;
+  }
+
+  .choose {
+    flex: 1;
+  }
+
+  .choose .press {
+    flex: 1;
+  }
+}
+
 @media (max-width: 23rem) {
+  .wide {
+    display: none;
+  }
+
   .game {
     padding-inline: 0.875rem;
   }

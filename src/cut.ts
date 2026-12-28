@@ -78,15 +78,38 @@ export function split({ size, alpha, total, box }: Mask, { angle, far }: Line) {
   return { share: near / total, near: [a[0] / (near || 1), a[1] / (near || 1)] as [number, number], other: [b[0] / (rest || 1), b[1] / (rest || 1)] as [number, number] }
 }
 
-/** The line at this angle that cuts the picture exactly in half. */
-export function halfway(mask: Mask, angle: number): Line {
+/** The line at this angle that leaves a given share on its near side. */
+export function halfway(mask: Mask, angle: number, share = 0.5, steps = 16): Line {
   let [low, high] = [-1.1, 1.1]
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < steps; i++) {
     const far = (low + high) / 2
-    if (split(mask, { angle, far }).share < 0.5) low = far
+    if (split(mask, { angle, far }).share < share) low = far
     else high = far
   }
   return { angle, far: (low + high) / 2 }
+}
+
+/** Every straight cut that halves two things at once. There's always at least one. */
+export function halvingBoth(one: Mask, other: Mask): Line[] {
+  const steps = 40
+  const lineAt = (angle: number) => halfway(one, angle, 0.5, 12)
+  const miss = (angle: number) => split(other, lineAt(angle)).share - 0.5
+  const lines: Line[] = []
+  let before = miss(0)
+  for (let i = 1; i <= steps; i++) {
+    let [near, far] = [((i - 1) * Math.PI) / steps, (i * Math.PI) / steps]
+    const after = miss(far)
+    if (before * after <= 0) {
+      for (let k = 0; k < 7; k++) {
+        const angle = (near + far) / 2
+        if (before * miss(angle) > 0) near = angle
+        else far = angle
+      }
+      lines.push(lineAt((near + far) / 2))
+    }
+    before = after
+  }
+  return lines
 }
 
 /** The nearest line through a point that cuts the picture exactly in half. There always is one. */
