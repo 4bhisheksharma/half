@@ -1,0 +1,174 @@
+/* Paper on a table, like the rest of it: nothing is quite square, and nothing has an outline. */
+.rooms {
+  --key: var(--ink);
+  --key-ink: #fff;
+  --key-round: 0;
+  --plain: #fff;
+  --edge: 0 solid transparent;
+  --field: #fff;
+  --title: 800 clamp(2.25rem, 10.5vw, 4rem) / 1 var(--display);
+  --trouble: #fff;
+  --trouble-ink: var(--ink);
+  background-color: var(--ground);
+}
+
+.rooms .key,
+.rooms .door input,
+.rooms .code span,
+.rooms .people li,
+.trouble {
+  clip-path: polygon(0.6% 4%, 99.2% 0, 100% 96%, 1% 100%);
+}
+
+.rooms .key:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: -7px;
+}
+
+.rooms .plain-key:focus-visible,
+.rooms .door input:focus-visible,
+.rooms .code:focus-visible span {
+  outline: 3px solid var(--ink);
+  outline-offset: -6px;
+}
+
+.rooms .code:focus-visible {
+  outline: none;
+}
+
+.rooms .code span:nth-child(2n) {
+  clip-path: polygon(3% 0, 100% 3%, 97% 100%, 0 97%);
+}
+
+.rooms .people li:last-child {
+  clip-path: polygon(0 0, 99% 3%, 100% 100%, 1.5% 97%);
+}
+
+.rooms .words {
+  min-height: 0;
+}
+
+.rooms .words h2 {
+  font: var(--title);
+}
+
+.rooms .words p {
+  max-width: none;
+}
+
+.cloth {
+  position: absolute;
+  inset: 0;
+  background-image: var(--grain, none);
+  background-size: 160px;
+  transition: background-color 450ms;
+}
+
+.rooms .bar {
+  z-index: 5;
+}
+
+/* On its way in, there's only the count. */
+.rooms .game {
+  height: 100%;
+  grid-template: 'words' auto 'hole' minmax(0, 1fr) 'fuse' auto 'below' auto / minmax(0, 1fr);
+}
+
+.rooms .game .words {
+  min-height: 6.75rem;
+}
+
+.rooms .game .words p {
+  max-width: 27rem;
+}
+
+.rooms .game .hole {
+  position: relative;
+}
+
+.fuse {
+  grid-area: fuse;
+  height: 0.5rem;
+  margin: 0.75rem 0;
+  background: rgb(43 18 51 / 0.16);
+  clip-path: polygon(0 10%, 100% 0, 99.8% 90%, 0.2% 100%);
+}
+
+.fuse[hidden] {
+  display: block !important;
+  visibility: hidden;
+}
+
+.fuse i {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  transform-origin: 0 50%;
+  transition: transform 120ms linear;
+}
+
+.tally {
+  overflow: hidden;
+  font-weight: 600;
+  font-size: 1.1875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tally b {
+  margin-right: 0.625rem;
+  font-weight: 800;
+  font-size: 1.75rem;
+}
+
+.nth {
+  flex: none;
+  font-weight: 600;
+  font-size: 1.1875rem;
+}
+
+.theirs {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  justify-items: center;
+  width: clamp(6.5rem, 26vw, 12rem);
+  padding: 0.5rem 0.5rem 0.625rem;
+  background: #fff;
+  clip-path: polygon(1% 2%, 98% 0, 100% 97%, 0 100%);
+  animation: stick 300ms 500ms cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
+}
+
+.theirs canvas {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.theirs figcaption {
+  max-width: 100%;
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-height: 30rem) {
+  .rooms .game {
+    grid-template: 'hole words' minmax(0, 1fr) 'hole fuse' auto 'hole below' auto / minmax(0, 1.2fr) minmax(0, 1fr);
+    margin-top: 0;
+  }
+
+  .rooms .game .words {
+    min-height: 0;
+    padding-top: 0;
+  }
+
+  .rooms .game .hole {
+    margin-top: 0;
+  }
+
+  .theirs {
+    width: 6rem;
+  }
+}

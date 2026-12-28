@@ -5,11 +5,11 @@ import { recall, remember } from './kit/memory.ts'
 import { share } from './kit/share.ts'
 import { Sheet } from './kit/Sheet.tsx'
 import { paperGrain, picture } from './paper.ts'
-import { createScene, round1, stamp, type Cut, type Scene } from './scene.ts'
+import { createScene, round1, type Cut, type Scene } from './scene.ts'
 import * as sound from './sound.ts'
+import { Stamp } from './Stamp.tsx'
 import { itemOf, limitOf, round, type Item } from './things.ts'
-
-const TABLES = ['#ff7f61', '#ffc742', '#4dbda6', '#7accf3', '#ffa5c5', '#bcaeff']
+import { ask, rule, TABLES } from './words.ts'
 
 /** Today, where the visitor is. */
 const today = () => {
@@ -67,43 +67,6 @@ function overall(off: number) {
   if (off < 4) return 'People would trust you with the cake.'
   if (off < 8) return 'Not bad. Let someone else choose first.'
   return 'Maybe tear it next time.'
-}
-
-const PARTS: Array<[number, string]> = [
-  [0.1, 'a tenth'],
-  [0.2, 'a fifth'],
-  [0.25, 'a quarter'],
-  [1 / 3, 'a third'],
-]
-const partOf = (goal: number) => PARTS.find(([share]) => Math.abs(share - goal) < 0.01)?.[1]
-
-function ask({ parts, goal, name }: Item) {
-  if (parts.length > 1) return 'Cut both in half at once'
-  const part = partOf(goal)
-  return part ? `Cut ${part} off ${name}` : `Cut ${name} in half`
-}
-
-/** What's different about this one, if anything is. */
-function rule({ parts, goal, pin, spin, hide }: Item, covered: boolean) {
-  const says: string[] = []
-  if (parts.length > 1) says.push('One straight cut. There’s always a way.')
-  else if (partOf(goal)) says.push(`One piece should be ${partOf(goal)} of it.`)
-  if (hide) says.push(covered ? 'Now cut it from memory.' : 'Look closely before it’s covered.')
-  if (pin) says.push('Cut through the pin.')
-  if (spin) says.push('It won’t keep still.')
-  return says.join(' ')
-}
-
-function Stamp({ item, cut }: { item: Item; cut: Cut }) {
-  const ref = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    const canvas = ref.current!
-    const draw = () => void stamp(canvas, item, cut)
-    const watcher = new ResizeObserver(draw)
-    watcher.observe(canvas)
-    return () => watcher.disconnect()
-  }, [item, cut])
-  return <canvas ref={ref} aria-hidden="true" />
 }
 
 export default function App() {
