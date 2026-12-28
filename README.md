@@ -6,12 +6,12 @@
 
 ![A paper anchor about to be cut along a dashed line by a pair of scissors](docs/wide.jpg)
 
-It’s easy to halve a circle. Now try a momo, an anchor or a cactus. Draw a line, move it until it looks right, and cut. Half tells you how far off you were, to a tenth of a per cent.
+It’s easy to halve a circle. Now try a momo, an anchor or a cactus. Draw a line, swing it until it looks right, and let go to cut. Half tells you how far off you were, to a tenth of a per cent.
 
 ## What you can do
 
 - Cut 72 different things, from broccoli to anchors
-- Adjust the line or take it away before you commit
+- Aim for as long as you hold on, or pull the line back in to undo
 - Play today’s five, the same for everyone
 - Climb levels with quarters, pins to cut through, things that turn, things that hide, and two things to halve at once
 - Listen to the pieces: the closer your cut, the closer their notes

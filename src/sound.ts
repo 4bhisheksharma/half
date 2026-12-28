@@ -86,6 +86,15 @@ export function passed() {
   })
 }
 
+export function folded() {
+  play((desk) => {
+    // A tape running back into its case.
+    const now = desk.ctx.currentTime
+    hiss(desk, { colour: 'pink', freq: 900, to: 2600, q: 1.1, gain: 0.12, attack: 0.03, decay: 0.12, room: 0.1 })
+    tone(desk, { freq: 392, to: 294, gain: 0.07, attack: 0.012, decay: 0.14, when: now + 0.09, room: 0.2 })
+  })
+}
+
 export function missed() {
   play((desk) => {
     hiss(desk, { colour: 'pink', freq: 2400, gain: 0.1, attack: 0.004, decay: 0.03 })

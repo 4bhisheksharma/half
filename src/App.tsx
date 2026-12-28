@@ -78,7 +78,7 @@ export default function App() {
   const live = useRef(play)
   const [missed, setMissed] = useState(0)
   const [covered, setCovered] = useState(false)
-  // The scissors are on the table, waiting.
+  // The keyboard has a line on the table, waiting for Enter.
   const [laid, setLaid] = useState(false)
   const [sheet, setSheet] = useState<'about' | 'levels' | null>(null)
   const [shared, setShared] = useState('')
@@ -115,6 +115,7 @@ export default function App() {
         sound.cover(on)
         setCovered(on)
       },
+      folded: sound.folded,
       missed() {
         sound.missed()
         setMissed((n) => n + 1)
@@ -203,7 +204,8 @@ export default function App() {
   let note = ''
   if (item && !cut) {
     if (missed) note = 'That missed it. Drag all the way across.'
-    else note = [rule(item, covered), climbing && `Stay within ${limit}%.`].filter(Boolean).join(' ') || 'Drag a line across it. You can move it before you cut.'
+    else if (laid) note = 'Enter cuts. Escape takes the line away.'
+    else note = [rule(item, covered), climbing && `Stay within ${limit}%.`].filter(Boolean).join(' ') || 'Drag a line across it and let go to cut.'
   } else if (cut && item) note = climbing ? (passed ? `${verdict(cut.off, item.seed)} You’re through.` : `It had to be within ${limit}%. Here’s where it should have gone.`) : verdict(cut.off, item.seed)
 
   return (
@@ -230,7 +232,7 @@ export default function App() {
           <p key={note}>{note}</p>
         </div>
         <div className="hole" ref={hole} />
-        <div className="below" data-laid={laid || undefined}>
+        <div className="below">
           {climbing ? (
             <button type="button" className="rung" onClick={() => (sound.press(), setSheet('levels'))}>
               Level {level}
@@ -243,16 +245,6 @@ export default function App() {
                 </li>
               ))}
             </ol>
-          )}
-          {laid && !cut && (
-            <div className="choose">
-              <button type="button" className="press plain" onClick={() => (sound.press(), scene.current?.clear())}>
-                Remove
-              </button>
-              <button type="button" className="press" onClick={() => scene.current?.cut()}>
-                Cut
-              </button>
-            </div>
           )}
           {cut && (
             <button type="button" className="press" autoFocus={!touch} onClick={() => (climbing ? (passed ? climb(level + 1) : climb(level, play.tries + 1)) : next())}>
@@ -291,12 +283,12 @@ export default function App() {
       )}
 
       <Sheet open={sheet === 'about'} title="How it works" onClose={() => setSheet(null)}>
-        <p>Drag a line across the thing on the table. Move it by either end or slide it along, then press Cut. If you didn’t mean to put it there, press Remove. The pieces don’t have to match, they only have to be the right size.</p>
+        <p>Drag a line across the thing on the table and let go. That’s the cut. While you’re still holding on, you can swing the line round to aim. If you change your mind, pull it back to where you began and then let go. The pieces don’t have to match, they only have to be the right size.</p>
         <p>The score is how far you were from the size you were asked for, measured from about 40,000 tiny squares of paper. The dashes show where the cut should have been.</p>
         <p>There are five things to cut each day, the same for everyone. The levels go on for as long as you do. They bring in quarters and tenths, a pin to cut through, things that turn while you aim, a napkin that hides them, and two things to halve with one cut. How close you have to be gets tighter all the way.</p>
         <p>Halving two things with one straight cut sounds like luck, but there’s always a line that does it. Mathematicians call it the ham sandwich theorem.</p>
         <p>Listen to the cut as well. Each piece plays a note, and the closer you are, the closer they are in tune.</p>
-        <p>On a keyboard, use the arrow keys to turn and move the line, Enter to cut and Escape to put the scissors away.</p>
+        <p>On a keyboard, use the arrow keys to turn and move the line, Enter to cut and Escape to take the line away.</p>
       </Sheet>
 
       <Sheet open={sheet === 'levels'} title="Levels" onClose={() => setSheet(null)}>

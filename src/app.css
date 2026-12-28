@@ -179,17 +179,6 @@ body {
   animation: stick 300ms 350ms cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
 }
 
-/* Both answers are there at once, without waiting. */
-.choose {
-  display: flex;
-  gap: 0.625rem;
-  margin-left: auto;
-}
-
-.below .choose .press {
-  animation-delay: 0ms;
-}
-
 .plain {
   background: #fff;
   color: var(--ink);
@@ -464,21 +453,6 @@ body {
 
   .results .words h2 {
     font-size: 2.5rem;
-  }
-}
-
-/* No room for the score beside them. */
-@media (max-width: 34rem), (max-height: 30rem) {
-  .below[data-laid] > :not(.choose) {
-    display: none;
-  }
-
-  .choose {
-    flex: 1;
-  }
-
-  .choose .press {
-    flex: 1;
   }
 }
 

@@ -10,7 +10,7 @@ export const game: Versus = {
   how: (
     <>
       <p>There are five things to cut. You both get the same one at the same time, and you have 20 seconds for each.</p>
-      <p>Drag a line across it, move it if you like, then press Cut. If time runs out, it’s cut where your line is.</p>
+      <p>Drag a line across it and let go to cut. To undo, pull it back before you let go. If time runs out, it’s cut where your line is.</p>
       <p>Whoever is closer to the right size gets the point. The same to the decimal is a point for both. If you’re level after five, the steadier hand wins.</p>
       <p>Neither of you can see the other’s cut until you’ve both made one.</p>
     </>

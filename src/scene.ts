@@ -16,8 +16,10 @@ export interface Cut {
 
 export interface Tell {
   land: () => void
-  /** A line is lying across it, waiting to be cut, or it's been taken away again. */
+  /** The keyboard has put a line across it, or it's gone again. */
   laid: (on: boolean) => void
+  /** A line was pulled out and pushed back in again. */
+  folded: () => void
   /** The napkin slides over, and after the cut it's pulled away. */
   cover: (on: boolean) => void
   /** The scissors start moving along the line, for this many seconds. */
@@ -29,10 +31,8 @@ export interface Tell {
 export interface Scene {
   /** Puts something new on the table, or clears it. */
   put: (item: Item | null) => void
-  /** Cuts along the line that's lying there. */
+  /** Cuts along the line that's there now, if there is one. */
   cut: () => void
-  /** Takes the line and the scissors away again. */
-  clear: () => void
   dispose: () => void
 }
 
@@ -102,16 +102,14 @@ interface Scrap {
 const SNIP = 0.62
 /** How far a line sticks out past the paper at both ends. */
 const PAST = 0.09
+/** Pulled out less than this, a line folds up again when it's let go. */
+const FOLD = 0.5
 
 function reddish(paper: HTMLCanvasElement, at: readonly number[]) {
   const [x, y] = at.map((v) => Math.floor(((v + SPAN / 2) / SPAN) * paper.width))
   const [r, g, b] = paper.getContext('2d')!.getImageData(x, y, 1, 1).data
   return r > 150 && r > g * 1.35 && r > b * 1.2
 }
-
-type Grab = 'new' | 'start' | 'end' | 'slide'
-/** Both ends of a line on the page, the one the scissors start from first. */
-type Ends = readonly [readonly [number, number], readonly [number, number]]
 
 export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: Tell): Scene {
   const ctx = canvas.getContext('2d')!
@@ -124,9 +122,9 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   let wanted = 0
   let dirty = true
 
-  // A finger, in pixels on the page, and what it's doing: drawing a new line, turning the old one by either end, or sliding it.
-  const drag = { id: -1, x: 0, y: 0, tx: 0, ty: 0, grab: 'new' as Grab, ends: null as Ends | null }
-  // The line that's lying there until it's cut. It keeps still on the page, so a turning thing turns under it.
+  // A finger drawing a line, in pixels on the page. Letting go cuts.
+  const drag = { id: -1, x: 0, y: 0, tx: 0, ty: 0, most: 0 }
+  // The line the arrow keys move. It keeps still on the page, so a turning thing turns under it.
   // The point is measured from the middle of the table, in sizes of the picture.
   let laid: { angle: number; x: number; y: number } | null = null
   let shake = 0
@@ -280,7 +278,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     return [cx + x * thing.scale, cy + y * thing.scale] as const
   }
 
-  /** Lays the line down, moves it, or takes it away. */
+  /** Puts the keyboard's line down, moves it, or takes it away. */
   function lay(next: typeof laid) {
     const was = laid !== null
     laid = next
@@ -298,20 +296,17 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   function dragged(thing: OnTable): typeof laid {
     if (drag.id < 0) return null
     const [mx, my] = [drag.tx - drag.x, drag.ty - drag.y]
-    const { grab, ends } = drag
-    if (grab === 'new' || !ends) {
-      if (Math.hypot(mx, my) < 14) return null
-      // With a pin the line goes from the pin to the finger. It follows the way you drag.
-      const from = thing.pin ? pinOnPage(thing) : ([drag.x, drag.y] as const)
-      const [dx, dy] = [drag.tx - from[0], drag.ty - from[1]]
-      return Math.hypot(dx, dy) < 4 ? null : through(thing, from, Math.atan2(dy, dx))
-    }
-    const [[ax, ay], [bx, by]] = ends
-    if (grab === 'slide') return through(thing, [ax + mx, ay + my], Math.atan2(by - ay, bx - ax))
-    const fixed = thing.pin ? pinOnPage(thing) : grab === 'end' ? ends[0] : ends[1]
-    const [x, y] = grab === 'end' ? [bx + mx, by + my] : [ax + mx, ay + my]
-    const [dx, dy] = grab === 'end' ? [x - fixed[0], y - fixed[1]] : [fixed[0] - x, fixed[1] - y]
-    return Math.hypot(dx, dy) < 12 ? null : through(thing, fixed, Math.atan2(dy, dx))
+    if (Math.hypot(mx, my) < 14) return null
+    // With a pin the line goes from the pin to the finger. It follows the way you drag.
+    const from = thing.pin ? pinOnPage(thing) : ([drag.x, drag.y] as const)
+    const [dx, dy] = [drag.tx - from[0], drag.ty - from[1]]
+    return Math.hypot(dx, dy) < 4 ? null : through(thing, from, Math.atan2(dy, dx))
+  }
+
+  /** How far the line is pulled out, from 0 to 1. Going back to where the finger began folds it up again. */
+  function pulled(thing: OnTable): number {
+    if (drag.id < 0) return 1
+    return clamp(Math.hypot(drag.tx - drag.x, drag.ty - drag.y) / clamp(thing.scale * 0.5, 80, 190))
   }
 
   /** The line as it stands, on the picture. */
@@ -332,7 +327,8 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     return from > to ? [-0.55, 0.55] : [from - PAST, to + PAST]
   }
 
-  function endsOf(thing: OnTable, line: Line): Ends {
+  /** Both ends of a line on the page. */
+  function endsOf(thing: OnTable, line: Line) {
     const [cx, cy] = centre(thing)
     const [nx, ny] = normal(line.angle)
     const at = (t: number) => {
@@ -340,30 +336,10 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       return [cx + x * thing.scale, cy + y * thing.scale] as const
     }
     const [from, to] = span(thing, line)
-    return [at(from), at(to)]
+    return [at(from), at(to)] as const
   }
 
   const bladeSize = (scale: number) => clamp(scale * 0.3, 72, 120)
-
-  /** What a finger at this point would take hold of. */
-  function grabbed(x: number, y: number): { grab: Grab; ends: Ends | null } {
-    const line = now && laid && aim(now)
-    if (!now || !line) return { grab: 'new', ends: null }
-    const ends = endsOf(now, line)
-    const [[ax, ay], [bx, by]] = ends
-    const long = Math.hypot(bx - ax, by - ay)
-    const [dx, dy] = [(bx - ax) / long, (by - ay) / long]
-    const along = (x - ax) * dx + (y - ay) * dy
-    const aside = Math.abs((y - ay) * dx - (x - ax) * dy)
-    const near = Math.min(44, long * 0.3)
-    if (Math.hypot(x - ax, y - ay) < near) return { grab: 'start', ends }
-    if (Math.hypot(x - bx, y - by) < near) return { grab: 'end', ends }
-    if (aside > 26 || along < 0 || along > long) return { grab: 'new', ends }
-    // It can't slide off a pin, only turn round it.
-    if (!now.pin) return { grab: 'slide', ends }
-    const [px, py] = pinOnPage(now)
-    return { grab: along < (px - ax) * dx + (py - ay) * dy ? 'start' : 'end', ends }
-  }
 
   /** Where along a line the picture begins and ends. */
   function reach({ mask }: OnTable, { angle, far }: Line): [number, number] {
@@ -390,9 +366,13 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     tell.missed()
   }
 
+  /** Starts the scissors along the line, wherever it is now. */
   function go() {
     const line = now && aim(now)
-    if (!now || !line || drag.id >= 0) return
+    // A finger that has hardly pulled anything out isn't cutting yet.
+    if (!now || !line || pulled(now) < FOLD) return
+    drag.id = -1
+    quiet(false)
     if (!crosses(now, line)) return miss()
     now.line = line
     now.cutting = 0.0001
@@ -442,33 +422,31 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   const down = (event: PointerEvent) => {
     if (event.button > 0 || drag.id >= 0 || !now || now.line) return
     const [x, y] = spot(event)
-    Object.assign(drag, { id: event.pointerId, x, y, tx: x, ty: y }, grabbed(x, y))
+    Object.assign(drag, { id: event.pointerId, x, y, tx: x, ty: y, most: 0 })
     canvas.setPointerCapture(event.pointerId)
     dirty = true
   }
   const move = (event: PointerEvent) => {
-    if (event.pointerId !== drag.id) {
-      if (drag.id < 0 && event.pointerType === 'mouse') canvas.style.cursor = laid && grabbed(...spot(event)).grab !== 'new' ? 'grab' : ''
-      return
-    }
+    if (event.pointerId !== drag.id) return
     ;[drag.tx, drag.ty] = spot(event)
-    if (now && ready(now) && dragged(now)) quiet(true)
+    if (now && ready(now)) {
+      drag.most = Math.max(drag.most, pulled(now))
+      if (dragged(now)) quiet(true)
+    }
     dirty = true
   }
   const up = (event: PointerEvent) => {
     if (event.pointerId !== drag.id) return
     ;[drag.tx, drag.ty] = spot(event)
-    const next = now && ready(now) && event.type === 'pointerup' ? dragged(now) : null
-    const line = now && next && aim(now)
-    const { grab } = drag
+    dirty = true
+    if (now && ready(now) && event.type === 'pointerup') {
+      // Pushed back in before letting go: nothing happened.
+      if (pulled(now) < FOLD) {
+        if (drag.most >= FOLD) tell.folded()
+      } else if (dragged(now)) return go()
+    }
     drag.id = -1
     quiet(false)
-    dirty = true
-    if (!now || !next || !line) return
-    if (crosses(now, line)) lay(next)
-    // Pulled right off the paper, it's put away.
-    else if (grab !== 'new') lay(null)
-    else miss()
   }
   const press = (event: KeyboardEvent) => {
     if (!now || now.line || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return
@@ -593,8 +571,23 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   function drawLine(thing: OnTable, line: Line) {
     const { scale } = thing
     const [nx, ny] = normal(line.angle)
-    const [a, b] = span(thing, line)
+    let [a, b] = span(thing, line)
+    const out = pulled(thing)
+    if (out < 1) {
+      // It stretches with the finger, like a tape, and snaps across once it's out far enough.
+      const along = ([x, y]: readonly [number, number]) => {
+        const [cx, cy] = centre(thing)
+        const [dx, dy] = turned((x - cx) / scale, (y - cy) / scale, -thing.tilt)
+        return dx * Math.cos(line.angle) + dy * Math.sin(line.angle)
+      }
+      const much = smooth(clamp((out - 0.3) / 0.7))
+      const from = along(thing.pin ? pinOnPage(thing) : [drag.x, drag.y])
+      const to = along([drag.tx, drag.ty])
+      a = lerp(from, a, much)
+      b = lerp(to, b, much)
+    }
     ctx.save()
+    if (out < FOLD) ctx.globalAlpha = 0.5
     ctx.translate(nx * line.far * scale, ny * line.far * scale)
     ctx.rotate(line.angle)
     ctx.lineCap = 'round'
@@ -608,21 +601,34 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       ctx.stroke()
     }
     ctx.setLineDash([])
-    if (laid && !(drag.id >= 0 && drag.grab === 'new' && dragged(thing))) {
-      // It's lying there: something to hold it by at both ends, and no scissors in front of the words.
-      for (const [t, colour] of [[a, '#f0352f'], [b, '#fff']] as const) {
-        for (const [r, fill] of [[11, INK], [8, colour]] as const) {
-          ctx.fillStyle = fill
-          ctx.beginPath()
-          ctx.arc(t * scale, 0, r, 0, Math.PI * 2)
-          ctx.fill()
-        }
-      }
-      ctx.restore()
-      return
-    }
+    // The arrow keys move the line alone, with no scissors in front of the words.
+    if (drag.id < 0) return ctx.restore()
     ctx.translate(a * scale + 4, 0)
     drawScissors(bladeSize(scale), 0.34)
+    ctx.restore()
+  }
+
+  /** Says what letting go would do, above the finger. */
+  function drawUndo() {
+    const size = 16
+    ctx.save()
+    ctx.font = FONT.replace('%', String(size))
+    const text = 'Let go to undo'
+    const w = ctx.measureText(text).width / 2 + 16
+    const y = drag.ty < 90 ? drag.ty + 62 : drag.ty - 56
+    ctx.translate(clamp(drag.tx, w + 10, width - w - 10), y)
+    ctx.fillStyle = INK
+    ctx.beginPath()
+    ctx.moveTo(-w, -17)
+    ctx.lineTo(w - 2, -19)
+    ctx.lineTo(w, 17)
+    ctx.lineTo(-w + 3, 19)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = '#fff'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, 0, 1)
     ctx.restore()
   }
 
@@ -703,6 +709,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       const guide = aim(thing)
       if (guide) drawLine(thing, guide)
       ctx.restore()
+      if (drag.id >= 0 && ready(thing) && drag.most >= FOLD && pulled(thing) < FOLD) drawUndo()
       return thing.age < (thing.pin ? 3.2 : 0.5) || shake > 0 || item.spin !== 0 || (item.hide > 0 && thing.covered < 1)
     }
 
@@ -845,7 +852,6 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   return {
     put: (item) => void put(item),
     cut: go,
-    clear: () => lay(null),
     dispose() {
       wanted++
       stop()

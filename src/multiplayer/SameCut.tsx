@@ -86,6 +86,7 @@ export function SameCut({ room, state, round, over, other }: Playing) {
         sound.cover(on)
         setCovered(on)
       },
+      folded: sound.folded,
       missed() {
         sound.missed()
         setMissed((n) => n + 1)
@@ -118,7 +119,7 @@ export function SameCut({ room, state, round, over, other }: Playing) {
     if (next) for (const { file } of next.parts) void picture(file)
   }, [item, begun, ended, step, seed])
 
-  // Out of time: a line that's lying there is cut, and otherwise there's nothing to show.
+  // Out of time: a line that's pulled out is cut, and otherwise there's nothing to show.
   const late = begun && left <= 0 && !played && !ended
   useEffect(() => {
     if (!late) return
@@ -155,7 +156,7 @@ export function SameCut({ room, state, round, over, other }: Playing) {
   const mine = both ? read(both[me]) : own.step === step ? own.cut : null
   const theirs = both ? read(both[them]) : null
   let title = ask(item)
-  let note = missed ? 'That missed it. Drag all the way across.' : rule(item, covered) || 'Drag a line across it, then cut.'
+  let note = missed ? 'That missed it. Drag all the way across.' : laid ? 'Enter cuts. Escape takes the line away.' : rule(item, covered) || 'Drag a line across it and let go to cut.'
   if (both) {
     const lead = (theirs?.off ?? 50) - (mine?.off ?? 50)
     title = lead > 0 ? 'You were closer' : lead < 0 ? `${other} was closer` : mine ? 'Exactly the same' : 'Too slow, both of you'
@@ -185,25 +186,14 @@ export function SameCut({ room, state, round, over, other }: Playing) {
         <div className="fuse" hidden={played} role="timer" aria-label={`${Math.ceil(clamp(left, 0, LIMIT) / 1000)} seconds left`}>
           <i style={{ transform: `scaleX(${clamp(left / LIMIT)})` }} />
         </div>
-        <div className="below" data-laid={(laid && !played) || undefined}>
+        <div className="below">
           <p className="tally">
             <span className="hush">{`Cut ${step} of ${STEPS}. `}</span>
             You <b>{points[me]}</b> {other} <b>{points[them]}</b>
           </p>
-          {laid && !played ? (
-            <div className="choose">
-              <button type="button" className="press plain" onClick={() => (sound.press(), scene.current?.clear())}>
-                Remove
-              </button>
-              <button type="button" className="press" onClick={() => scene.current?.cut()}>
-                Cut
-              </button>
-            </div>
-          ) : (
-            <p className="nth" aria-hidden="true">
-              {step} of {STEPS}
-            </p>
-          )}
+          <p className="nth" aria-hidden="true">
+            {step} of {STEPS}
+          </p>
         </div>
       </div>
     </>
