@@ -123,7 +123,8 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
   let dirty = true
 
   // A finger drawing a line, in pixels on the page. Letting go cuts.
-  const drag = { id: -1, x: 0, y: 0, tx: 0, ty: 0, most: 0 }
+  // Its id says nothing about whether it's there: on an iPhone it can be any number, below zero too.
+  const drag = { on: false, id: 0, x: 0, y: 0, tx: 0, ty: 0, most: 0 }
   // The line the arrow keys move. It keeps still on the page, so a turning thing turns under it.
   // The point is measured from the middle of the table, in sizes of the picture.
   let laid: { angle: number; x: number; y: number } | null = null
@@ -294,7 +295,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
 
   /** Where the finger has the line now. Null until it has moved far enough to mean something. */
   function dragged(thing: OnTable): typeof laid {
-    if (drag.id < 0) return null
+    if (!drag.on) return null
     const [mx, my] = [drag.tx - drag.x, drag.ty - drag.y]
     if (Math.hypot(mx, my) < 14) return null
     // With a pin the line goes from the pin to the finger. It follows the way you drag.
@@ -305,7 +306,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
 
   /** How far the line is pulled out, from 0 to 1. Going back to where the finger began folds it up again. */
   function pulled(thing: OnTable): number {
-    if (drag.id < 0) return 1
+    if (!drag.on) return 1
     return clamp(Math.hypot(drag.tx - drag.x, drag.ty - drag.y) / clamp(thing.scale * 0.5, 80, 190))
   }
 
@@ -341,6 +342,20 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
 
   const bladeSize = (scale: number) => clamp(scale * 0.3, 72, 120)
 
+  /** Where along the line the tip of the scissors goes, in pixels: at the beginning, or further in if that would push the handles off the page. */
+  function blades(thing: OnTable, line: Line, a: number, b: number) {
+    const [cx, cy] = centre(thing)
+    const [nx, ny] = normal(line.angle)
+    const long = bladeSize(thing.scale) * 1.16
+    const [first, last] = [a * thing.scale + 4, b * thing.scale]
+    for (let tip = first; tip < last; tip += 4) {
+      const t = tip - long
+      const [x, y] = turned(nx * line.far * thing.scale + Math.cos(line.angle) * t, ny * line.far * thing.scale + Math.sin(line.angle) * t, thing.tilt)
+      if (cx + x > 14 && cx + x < width - 14 && cy + y > 14 && cy + y < height - 14) return tip
+    }
+    return first
+  }
+
   /** Where along a line the picture begins and ends. */
   function reach({ mask }: OnTable, { angle, far }: Line): [number, number] {
     const [dx, dy] = [Math.cos(angle), Math.sin(angle)]
@@ -371,7 +386,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     const line = now && aim(now)
     // A finger that has hardly pulled anything out isn't cutting yet.
     if (!now || !line || pulled(now) < FOLD) return
-    drag.id = -1
+    drag.on = false
     quiet(false)
     if (!crosses(now, line)) return miss()
     now.line = line
@@ -420,14 +435,14 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     return [event.clientX - page.left, event.clientY - page.top] as const
   }
   const down = (event: PointerEvent) => {
-    if (event.button > 0 || drag.id >= 0 || !now || now.line) return
+    if (event.button > 0 || drag.on || !now || now.line) return
     const [x, y] = spot(event)
-    Object.assign(drag, { id: event.pointerId, x, y, tx: x, ty: y, most: 0 })
+    Object.assign(drag, { on: true, id: event.pointerId, x, y, tx: x, ty: y, most: 0 })
     canvas.setPointerCapture(event.pointerId)
     dirty = true
   }
   const move = (event: PointerEvent) => {
-    if (event.pointerId !== drag.id) return
+    if (!drag.on || event.pointerId !== drag.id) return
     ;[drag.tx, drag.ty] = spot(event)
     if (now && ready(now)) {
       drag.most = Math.max(drag.most, pulled(now))
@@ -436,7 +451,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     dirty = true
   }
   const up = (event: PointerEvent) => {
-    if (event.pointerId !== drag.id) return
+    if (!drag.on || event.pointerId !== drag.id) return
     ;[drag.tx, drag.ty] = spot(event)
     dirty = true
     if (now && ready(now) && event.type === 'pointerup') {
@@ -445,7 +460,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
         if (drag.most >= FOLD) tell.folded()
       } else if (dragged(now)) return go()
     }
-    drag.id = -1
+    drag.on = false
     quiet(false)
   }
   const press = (event: KeyboardEvent) => {
@@ -602,8 +617,8 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
     }
     ctx.setLineDash([])
     // The arrow keys move the line alone, with no scissors in front of the words.
-    if (drag.id < 0) return ctx.restore()
-    ctx.translate(a * scale + 4, 0)
+    if (!drag.on) return ctx.restore()
+    ctx.translate(blades(thing, line, a, b), 0)
     drawScissors(bladeSize(scale), 0.34)
     ctx.restore()
   }
@@ -709,7 +724,7 @@ export function createScene(canvas: HTMLCanvasElement, hole: HTMLElement, tell: 
       const guide = aim(thing)
       if (guide) drawLine(thing, guide)
       ctx.restore()
-      if (drag.id >= 0 && ready(thing) && drag.most >= FOLD && pulled(thing) < FOLD) drawUndo()
+      if (drag.on && ready(thing) && drag.most >= FOLD && pulled(thing) < FOLD) drawUndo()
       return thing.age < (thing.pin ? 3.2 : 0.5) || shake > 0 || item.spin !== 0 || (item.hide > 0 && thing.covered < 1)
     }
 
