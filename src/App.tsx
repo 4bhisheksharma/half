@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bar } from './kit/Bar.tsx'
+import { Help } from './kit/Help.tsx'
 import { Icon } from './kit/Icon.tsx'
 import { recall, remember } from './kit/memory.ts'
 import { share } from './kit/share.ts'
@@ -221,7 +222,7 @@ export default function App() {
             'Levels'
           )}
         </button>
-        <button type="button" className="tool" aria-label="About" title="About" onClick={() => setSheet('about')}>
+        <button type="button" className="tool" aria-label="Help" title="Help" onClick={() => setSheet('about')}>
           <Icon name="help" />
         </button>
       </Bar>
@@ -282,14 +283,25 @@ export default function App() {
         </section>
       )}
 
-      <Sheet open={sheet === 'about'} title="How it works" onClose={() => setSheet(null)}>
-        <p>Drag a line across the thing on the table and let go. That’s the cut. While you’re still holding on, you can swing the line round to aim. If you change your mind, pull it back to where you began and then let go. The pieces don’t have to match, they only have to be the right size.</p>
-        <p>The score is how far you were from the size you were asked for, measured from about 40,000 tiny squares of paper. The dashes show where the cut should have been.</p>
-        <p>There are five things to cut each day, the same for everyone. The levels go on for as long as you do. They bring in quarters and tenths, a pin to cut through, things that turn while you aim, a napkin that hides them, and two things to halve with one cut. How close you have to be gets tighter all the way.</p>
-        <p>Halving two things with one straight cut sounds like luck, but there’s always a line that does it. Mathematicians call it the ham sandwich theorem.</p>
-        <p>Listen to the cut as well. Each piece plays a note, and the closer you are, the closer they are in tune.</p>
-        <p>On a keyboard, use the arrow keys to turn and move the line, Enter to cut and Escape to take the line away.</p>
-      </Sheet>
+      <Help
+        open={sheet === 'about'}
+        title="How to play"
+        onClose={() => setSheet(null)}
+        steps={[
+          ['Cut', 'Drag a line across the shape and let go.'],
+          ['Aim', 'Keep holding to turn the line first.'],
+          ['Undo', 'Pull the line back to where you began, then let go.'],
+          ['Score', 'The closer the pieces are to the size asked for, the better.'],
+          ['Play', 'Five new shapes every day, or levels that get harder.'],
+        ]}
+        keys="arrow keys move the line, Enter cuts and Escape takes it away."
+        more={
+          <>
+            <p>The dashes show where the cut should have been. Each piece also plays a note, and a good cut sounds in tune.</p>
+            <p>One straight cut can always halve two things at once. Mathematicians call it the ham sandwich theorem.</p>
+          </>
+        }
+      />
 
       <Sheet open={sheet === 'levels'} title="Levels" onClose={() => setSheet(null)}>
         <ol className="levels">
