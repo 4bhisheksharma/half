@@ -4,13 +4,17 @@ import './app.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { NotFound } from './kit/NotFound.tsx'
+import { Zero } from './Lost.tsx'
+import './lost.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <NotFound
       siteName="Half"
-      headline="Zero percent of a page here"
-      note="This route missed every cut. Return to the shapes."
+      headline="Half a page would be something"
+      note="There’s none of it here. Let’s go back to the shapes."
+      act="Put the halves together"
+      zero={<Zero />}
     />
   </StrictMode>,
 )

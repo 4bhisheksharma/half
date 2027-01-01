@@ -1,0 +1,21 @@
+/* The page for addresses that lead nowhere. */
+.cut {
+  transition: transform 700ms cubic-bezier(0.3, 1.5, 0.6, 1);
+}
+
+.left {
+  transform: translate(-3px, -14px);
+}
+
+.right {
+  transform: translate(5px, 16px) rotate(7deg);
+  transform-origin: 104px 100px;
+}
+
+.lost[data-on] .left {
+  transform: translateX(4px);
+}
+
+.lost[data-on] .right {
+  transform: translateX(-4px);
+}

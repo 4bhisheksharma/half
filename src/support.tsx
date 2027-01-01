@@ -7,6 +7,6 @@ import { Support } from './kit/Support.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Support siteName="Half" />
+    <Support siteName="Half" line="If any of your cuts were perfect, you’ve earned a whole plate. No halves." />
   </StrictMode>,
 )
